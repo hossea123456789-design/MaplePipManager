@@ -275,14 +275,14 @@ public partial class PreviewCropWindow : Window
         return p.X >= rect.X && p.X <= rect.X + rect.Width && p.Y >= rect.Y && p.Y <= rect.Y + rect.Height;
     }
 
-    private Int32Rect ClampRegion(Int32Rect rect, CropShape? shape = null)
+    private Int32Rect ClampRegion(Int32Rect rect, CropShape? shape = null, int minimum = 5)
     {
-        var w = Math.Max(5, Math.Min(rect.Width, _source.PixelWidth));
-        var h = Math.Max(5, Math.Min(rect.Height, _source.PixelHeight));
+        var w = Math.Max(Math.Min(minimum, _source.PixelWidth), Math.Min(rect.Width, _source.PixelWidth));
+        var h = Math.Max(Math.Min(minimum, _source.PixelHeight), Math.Min(rect.Height, _source.PixelHeight));
 
         if ((shape ?? SelectedShape).RequiresSquareBounds())
         {
-            var side = Math.Max(5, Math.Min(w, h));
+            var side = Math.Min(w, h);
             w = side;
             h = side;
         }
@@ -325,6 +325,8 @@ public partial class PreviewCropWindow : Window
     private void DrawRect()
     {
         var bounds = BuildSelectionBounds();
+        if (MaskInfoText != null)
+            MaskInfoText.Text = $"추가 도형 · {Math.Round(bounds.Width)}×{Math.Round(bounds.Height)}px";
         var next = CropGeometry.Shape(_drawShape, bounds);
         if (IsCombining && _beforeDrag.Region is Int32Rect previous && bounds.Width > 0 && bounds.Height > 0)
         {
@@ -393,8 +395,9 @@ public partial class PreviewCropWindow : Window
         var y = (int)Math.Round(bounds.Y);
         var w = (int)Math.Round(bounds.Width);
         var h = (int)Math.Round(bounds.Height);
-        if (w < 5 || h < 5) return null;
-        return ClampRegion(new Int32Rect(x, y, w, h), _drawShape);
+        var minimum = IsCombining && _beforeDrag.Region is not null ? 1 : 5;
+        if (w < minimum || h < minimum) return null;
+        return ClampRegion(new Int32Rect(x, y, w, h), _drawShape, minimum);
     }
 
     private void CommitDrawnShape()

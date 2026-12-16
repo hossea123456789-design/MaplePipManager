@@ -204,6 +204,9 @@
                                     <Button Content="현재 연결 해상도로 기준 다시 저장" Height="28" Margin="0,4,0,0"
                                             Click="ResetPresetResolutionBaseline_Click"
                                             ToolTip="현재 프리셋의 기준 해상도를 지금 연결된 메이플 WGC 해상도로 강제로 다시 저장합니다. 평소에는 ‘현재 설정 저장’의 최초 저장값이 유지됩니다."/>
+                                    <CheckBox x:Name="PipResolutionVisibilityCheck" Content="해상도 불일치 시 PIP 숨김"
+                                              Style="{StaticResource OptionCheck}" Margin="0,6,0,0"
+                                              ToolTip="기준 해상도와 현재 WGC 해상도가 다르면 전투 PIP를 숨기고 일치 시 복원합니다. 필터키 연동 옵션도 따릅니다."/>
                                 </StackPanel>
                             </Border>
 
@@ -242,9 +245,6 @@
                                 <CheckBox x:Name="ClickThroughCheck" Content="PIP 클릭 무시" Style="{StaticResource OptionCheck}" ToolTip="보스전처럼 PIP를 실수로 선택하거나 움직이면 안 되는 상황에서 사용합니다." Checked="OptionChanged" Unchecked="OptionChanged"/>
                                 <CheckBox x:Name="PipPositionLockCheck" Content="PIP 위치 고정" Style="{StaticResource OptionCheck}" ToolTip="현재 PIP와 FilterKeys/PIP 제어 알약, 극딜 감지 PIP의 위치를 메이플스토리 클라이언트 기준 상대 좌표로 저장하고, 메이플 창 이동 시 함께 따라가게 합니다." Checked="OptionChanged" Unchecked="OptionChanged"/>
                             </UniformGrid>
-                            <CheckBox x:Name="PipResolutionVisibilityCheck" Content="해상도 불일치 시 PIP 숨김"
-                                      Style="{StaticResource OptionCheck}"
-                                      ToolTip="현재 프리셋에 저장된 기준 해상도와 연결된 화면 해상도가 다르면 PIP를 자동으로 숨깁니다. 일치하면 복원하며, 필터키 숨김 연동 옵션도 적용됩니다. 기준 미저장 시 제한하지 않습니다."/>
                             <DockPanel Margin="0,8,0,0">
                                 <Button DockPanel.Dock="Right" Content="변경" Click="PipHotkeyChange_Click" Width="56" Height="26"/>
                                 <TextBlock x:Name="PipHotkeyText" Text="Ctrl + Shift + F10" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,5,0"/>

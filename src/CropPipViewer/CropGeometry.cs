@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -39,8 +40,10 @@ internal static class CropGeometry
     public static (int Width, int Height) OutputSize(CropItem crop, CropLayoutPart[]? parts = null)
     {
         parts ??= crop.LayoutParts;
-        return parts.Length == 0 ? (Math.Max(1, crop.Width), Math.Max(1, crop.Height))
-            : (Math.Max(1, parts.Max(p => p.OutputX + p.OutputWidth)), Math.Max(1, parts.Max(p => p.OutputY + p.OutputHeight)));
+        if (parts.Length == 0) return (Math.Max(1, crop.Width), Math.Max(1, crop.Height));
+        var valid = parts.Where(p => IsValidPart(p, crop)).ToArray();
+        return valid.Length == 0 ? (1, 1)
+            : (Math.Max(1, valid.Max(p => p.OutputX + p.OutputWidth)), Math.Max(1, valid.Max(p => p.OutputY + p.OutputHeight)));
     }
 
     private static Matrix SliceMatrix(CropLayoutPart p)
@@ -60,25 +63,62 @@ internal static class CropGeometry
     private static Geometry SliceMask(Geometry sourceMask, CropLayoutPart p) =>
         Geometry.Combine(sourceMask, new RectangleGeometry(new Rect(p.X, p.Y, p.Width, p.Height)), GeometryCombineMode.Intersect, null);
 
+    private sealed record Slice(Geometry Mask, MatrixTransform Transform);
+    private sealed class RenderPlan
+    {
+        public int Width, Height;
+        public CropShape Shape;
+        public CropMaskPart[] MaskParts = Array.Empty<CropMaskPart>();
+        public CropLayoutPart[] Parts = Array.Empty<CropLayoutPart>();
+        public Geometry SourceMask = Geometry.Empty;
+        public Geometry OutputMask = Geometry.Empty;
+        public Slice[] Slices = Array.Empty<Slice>();
+        public (int Width, int Height) Size;
+        public double LastWidth = -1, LastHeight = -1;
+        public Geometry? LastDisplay;
+    }
+    private static readonly ConditionalWeakTable<CropItem, RenderPlan> Plans = new();
+
+    private static RenderPlan GetPlan(CropItem crop, CropLayoutPart[] parts)
+    {
+        // Preview arrays are independently edited. Cache only committed immutable snapshots.
+        var committed = ReferenceEquals(parts, crop.LayoutParts);
+        var plan = committed ? Plans.GetValue(crop, _ => new RenderPlan()) : new RenderPlan();
+        if (plan.Width == crop.Width && plan.Height == crop.Height && plan.Shape == crop.Shape &&
+            ReferenceEquals(plan.MaskParts, crop.MaskParts) && ReferenceEquals(plan.Parts, parts) &&
+            plan.Size.Width > 0) return plan;
+        plan.Width = crop.Width; plan.Height = crop.Height; plan.Shape = crop.Shape;
+        plan.MaskParts = crop.MaskParts; plan.Parts = parts; plan.Size = OutputSize(crop, parts);
+        plan.SourceMask = Mask(crop.MaskParts, crop.Shape, new Rect(0,0,Math.Max(1,crop.Width),Math.Max(1,crop.Height)));
+        if (plan.SourceMask.CanFreeze) plan.SourceMask.Freeze();
+        var slices = new List<Slice>();
+        Geometry output = parts.Length == 0 ? plan.SourceMask : Geometry.Empty;
+        foreach (var part in parts)
+        {
+            if (!IsValidPart(part, crop)) continue;
+            var clip = SliceMask(plan.SourceMask, part);
+            if (clip.CanFreeze) clip.Freeze();
+            var transform = new MatrixTransform(SliceMatrix(part));
+            transform.Freeze();
+            slices.Add(new Slice(clip, transform));
+            var moved = clip.Clone();
+            moved.Transform = transform;
+            output = Geometry.Combine(output, moved, GeometryCombineMode.Union, null);
+        }
+        if (output.CanFreeze) output.Freeze();
+        plan.OutputMask = output; plan.Slices = slices.ToArray(); plan.LastDisplay = null;
+        return plan;
+    }
+
     public static Geometry DisplayMask(CropItem crop, double width, double height)
     {
-        var original = Mask(crop.MaskParts, crop.Shape, new Rect(0, 0, Math.Max(1, crop.Width), Math.Max(1, crop.Height)));
-        Geometry result = original;
-        if (crop.LayoutParts.Length > 0)
-        {
-            result = Geometry.Empty;
-            foreach (var p in crop.LayoutParts)
-            {
-                if (!IsValidPart(p, crop)) continue;
-                var slice = SliceMask(original, p);
-                var moved = slice.Clone();
-                moved.Transform = new MatrixTransform(SliceMatrix(p));
-                result = Geometry.Combine(result, moved, GeometryCombineMode.Union, null);
-            }
-        }
-        var size = OutputSize(crop);
-        var scaled = result.Clone();
-        scaled.Transform = new ScaleTransform(width / size.Width, height / size.Height);
+        var plan = GetPlan(crop, crop.LayoutParts);
+        if (plan.LastDisplay != null && plan.LastWidth == width && plan.LastHeight == height)
+            return plan.LastDisplay;
+        var scaled = plan.OutputMask.Clone();
+        scaled.Transform = new ScaleTransform(width / plan.Size.Width, height / plan.Size.Height);
+        if (scaled.CanFreeze) scaled.Freeze();
+        plan.LastDisplay = scaled; plan.LastWidth = width; plan.LastHeight = height;
         return scaled;
     }
 
@@ -92,23 +132,22 @@ internal static class CropGeometry
     public static ImageSource Render(CropItem crop, BitmapSource source, CropLayoutPart[]? parts = null)
     {
         parts ??= crop.LayoutParts;
-        var size = OutputSize(crop, parts);
+        var plan = GetPlan(crop, parts);
+        var size = plan.Size;
         var sourceRect = new Rect(0, 0, Math.Max(1, crop.Width), Math.Max(1, crop.Height));
-        var mask = Mask(crop.MaskParts, crop.Shape, sourceRect);
         var root = new DrawingGroup();
         root.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, size.Width, size.Height))));
         if (parts.Length == 0)
         {
-            var group = new DrawingGroup { ClipGeometry = mask };
+            var group = new DrawingGroup { ClipGeometry = plan.SourceMask };
             group.Children.Add(new ImageDrawing(source, sourceRect));
             root.Children.Add(group);
         }
         else
         {
-            foreach (var p in parts)
+            foreach (var slice in plan.Slices)
             {
-                if (!IsValidPart(p, crop)) continue;
-                var group = new DrawingGroup { ClipGeometry = SliceMask(mask, p), Transform = new MatrixTransform(SliceMatrix(p)) };
+                var group = new DrawingGroup { ClipGeometry = slice.Mask, Transform = slice.Transform };
                 group.Children.Add(new ImageDrawing(source, sourceRect));
                 root.Children.Add(group);
             }

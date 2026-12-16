@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace CropPipViewer;
 
@@ -13,6 +14,8 @@ public partial class MainWindow
     private HwndSource? _pipHotkeySource;
     private bool _pipHotkeyCapturing;
     private bool _pipHotkeyRegistered;
+    private bool _pipHotkeyAwaitRelease;
+    private readonly DispatcherTimer _pipHotkeyReleaseTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -28,8 +31,15 @@ public partial class MainWindow
         if (_pipHotkeySource == null) return;
         _pipHotkeySource.AddHook(PipHotkeyWndProc);
         RegisterPipHotkey();
-        Closed += (_,_) =>
+        _pipHotkeyReleaseTimer.Tick += (_,_) =>
         {
+            if ((NativeMethods.GetAsyncKeyState(_settings.PipToggleHotkeyVirtualKey) & 0x8000) != 0) return;
+            _pipHotkeyAwaitRelease = false;
+            _pipHotkeyReleaseTimer.Stop();
+        };
+        Closing += (_,_) =>
+        {
+            _pipHotkeyReleaseTimer.Stop();
             UnregisterPipHotkey();
             _pipHotkeySource?.RemoveHook(PipHotkeyWndProc);
             _pipHotkeySource = null;
@@ -71,7 +81,7 @@ public partial class MainWindow
         if (msg == WmHotkey && wParam.ToInt32() == PipHotkeyId)
         {
             handled = true;
-            if (!_pipHotkeyCapturing && IsEnabled) TogglePipsUnlessResolutionBlocked("PIP 전역 단축키");
+            if (!_pipHotkeyCapturing && !_pipHotkeyAwaitRelease && IsEnabled) TogglePipsUnlessResolutionBlocked("PIP 전역 단축키");
         }
         return IntPtr.Zero;
     }
@@ -108,6 +118,8 @@ public partial class MainWindow
         _settings.PipToggleHotkeyModifiers = mods;
         _settings.PipToggleHotkeyVirtualKey = vk;
         _pipHotkeyCapturing = false;
+        _pipHotkeyAwaitRelease = true;
+        _pipHotkeyReleaseTimer.Start();
         if (RegisterPipHotkey()) SaveSettings();
         else
         {
