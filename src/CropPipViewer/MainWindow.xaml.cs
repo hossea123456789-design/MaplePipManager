@@ -112,6 +112,12 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         _settings = SettingsService.Load();
+        if (!_settings.PipResolutionVisibilityDefaultMigrated)
+        {
+            _settings.PipHideOnResolutionMismatch = true;
+            _settings.PipResolutionVisibilityDefaultMigrated = true;
+            SettingsService.Save(_settings);
+        }
         NormalizePresetsAndLoadActive();
         _settings.Crops ??= new List<CropItem>();
         _settings.PipCropOpacityByKey ??= new Dictionary<string, double>();
@@ -364,8 +370,10 @@ public partial class MainWindow : Window
             crop.Height = Math.Max(1, crop.Height);
             if (!double.IsFinite(crop.DisplayX)) crop.DisplayX = 0;
             if (!double.IsFinite(crop.DisplayY)) crop.DisplayY = 0;
-            if (!double.IsFinite(crop.DisplayWidth) || crop.DisplayWidth < 4) crop.DisplayWidth = Math.Max(4, crop.Width);
-            if (!double.IsFinite(crop.DisplayHeight) || crop.DisplayHeight < 4) crop.DisplayHeight = Math.Max(4, crop.Height);
+            var minimumDisplay = crop.LayoutParts.Length > 0 ? 0.25 : 4;
+            var output = CropGeometry.OutputSize(crop);
+            if (!double.IsFinite(crop.DisplayWidth) || crop.DisplayWidth < minimumDisplay) crop.DisplayWidth = Math.Max(minimumDisplay,output.Width);
+            if (!double.IsFinite(crop.DisplayHeight) || crop.DisplayHeight < minimumDisplay) crop.DisplayHeight = Math.Max(minimumDisplay,output.Height);
             if (!double.IsFinite(crop.PipOffsetX)) crop.PipOffsetX = 0;
             if (!double.IsFinite(crop.PipOffsetY)) crop.PipOffsetY = 0;
             if (!double.IsFinite(crop.RotationAngle)) crop.RotationAngle = 0;
@@ -479,9 +487,11 @@ public partial class MainWindow : Window
         var current = GetCurrentTargetResolution();
         var activePreset = _settings.Presets.ElementAtOrDefault(Math.Clamp(_settings.ActivePresetIndex, 0, PresetSlotCount - 1));
         var activeSaved = GetSavedPresetResolution(activePreset);
-        var isMatch = ResolutionEquals(current, activeSaved);
+        var nativeMismatch = IsNativeResolutionMismatch(current,activeSaved);
+        var isMatch = ResolutionEquals(current,activeSaved) && !nativeMismatch;
 
-        CurrentMapleResolutionText.Text = current is null ? "미선택" : FormatResolution(current);
+        CurrentMapleResolutionText.Text = current is null ? "미선택" : FormatResolution(current) +
+            (nativeMismatch && TryGetNativeTargetSize() is { } native ? $" (창 {native.Width}x{native.Height})" : "");
         ActivePresetResolutionText.Text = activePreset == null
             ? "미저장"
             : $"P{activePreset.Slot} {activePreset.Name} · 기준 {FormatResolution(activeSaved)}";
@@ -1746,6 +1756,8 @@ public partial class MainWindow : Window
         var value = Math.Round(Math.Clamp(e.NewValue, 0.25, 3.0), 2);
         _settings.Scale = value;
         UpdateScaleUi(value);
+        EnsureMainOverlayFitsCrops();
+        foreach (var key in _detachedOverlays.Keys.ToList()) EnsureDetachedOverlayFitsGroup(key);
         RefreshAllOverlays();
         SaveSettings();
     }

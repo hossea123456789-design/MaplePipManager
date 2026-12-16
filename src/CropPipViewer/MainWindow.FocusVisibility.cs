@@ -18,6 +18,8 @@ public partial class MainWindow
     private CheckBox? _pipFocusVisibilityCheck;
     private bool _pipResolutionCurrentlyAutoHidden;
     private (int Width, int Height)? _lastPipVisibilityResolution;
+    private (int Width, int Height)? _lastNativeVisibilityResolution;
+    private bool _lastVisibilityOption;
     private bool _pipFocusVisibilityInitialized;
     private bool _pipFocusVisibilityEnabled;
     private bool _pipFocusCurrentlyAutoHidden;
@@ -124,15 +126,39 @@ public partial class MainWindow
         var saved = GetSavedPresetResolution(preset);
         // Use exactly the same WGC resolution pair as the mismatch badge.
         // FilterKeys connection validation is independent and must not veto hiding PiPs.
-        return current is not null && saved is not null && !ResolutionEquals(current, saved);
+        return current is not null && saved is not null &&
+            (!ResolutionEquals(current,saved) || IsNativeResolutionMismatch(current,saved));
+    }
+
+    private (int Width,int Height)? TryGetNativeTargetSize()
+    {
+        if (_target == null || !HasFilterKeysTargetConnection() || NativeMethods.IsIconic(_target.Hwnd)) return null;
+        if (NativeMethods.GetClientRect(_target.Hwnd,out var rect) && rect.Width > 0 && rect.Height > 0)
+            return (rect.Width,rect.Height);
+        return null;
+    }
+
+    // WGC baseline is not a client rectangle; tolerate titlebar and borders.
+    private bool IsNativeResolutionMismatch((int Width,int Height)? current,(int Width,int Height)? saved)
+    {
+        if (current is null || saved is null || _target == null || !ResolutionEquals(current,saved)) return false;
+        var client = TryGetNativeTargetSize();
+        if (client is null || !NativeMethods.GetWindowRect(_target.Hwnd,out var outer) || outer.Width <= 0 || outer.Height <= 0) return false;
+        var baseline = saved.Value;
+        const int tolerance = 64;
+        return (Math.Abs(client.Value.Width-baseline.Width)>tolerance && Math.Abs(outer.Width-baseline.Width)>tolerance)
+            || (Math.Abs(client.Value.Height-baseline.Height)>tolerance && Math.Abs(outer.Height-baseline.Height)>tolerance);
     }
 
     private void ApplyPipFocusVisibilityState()
     {
         var current = GetCurrentTargetResolution();
-        if (_lastPipVisibilityResolution != current)
+        var native = TryGetNativeTargetSize();
+        if (_lastPipVisibilityResolution != current || _lastNativeVisibilityResolution != native || _lastVisibilityOption != _settings.PipHideOnResolutionMismatch)
         {
             _lastPipVisibilityResolution = current;
+            _lastNativeVisibilityResolution = native;
+            _lastVisibilityOption = _settings.PipHideOnResolutionMismatch;
             UpdateResolutionMatchUi();
         }
 
@@ -154,7 +180,7 @@ public partial class MainWindow
             _pipResolutionCurrentlyAutoHidden = resolutionMismatch;
             UpdatePipVisibilityPillState();
             UpdateFilterKeysRuntime(applyWhenNeeded: true);
-            SettingsService.Log($"pip_resolution_auto_hidden | hidden={resolutionMismatch} | current={FormatResolution(current)}");
+            SettingsService.Log($"pip_resolution_auto_hidden | hidden={resolutionMismatch} | current={FormatResolution(current)} | native={FormatResolution(native)} | option={_settings.PipHideOnResolutionMismatch} | fk_link={_settings.PipHideTurnsOffFilterKeys}");
         }
     }
 

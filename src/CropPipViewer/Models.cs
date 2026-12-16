@@ -12,7 +12,8 @@ public sealed class AppSettings
     // The root AppSettings properties below represent the currently loaded preset
     // and are mirrored into Presets[ActivePresetIndex] on save/switch.
     // Global opt-in; compare each active preset's own explicitly saved resolution.
-    public bool PipHideOnResolutionMismatch { get; set; } = false;
+    public bool PipHideOnResolutionMismatch { get; set; } = true;
+    public bool PipResolutionVisibilityDefaultMigrated { get; set; } = false;
     public int PipToggleHotkeyModifiers { get; set; } = 6;
     public int PipToggleHotkeyVirtualKey { get; set; } = 0x79;
     public int ActivePresetIndex { get; set; } = 0;

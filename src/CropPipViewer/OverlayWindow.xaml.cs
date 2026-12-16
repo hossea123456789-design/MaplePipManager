@@ -745,8 +745,8 @@ public partial class OverlayWindow : Window
     private void LayoutCrop(CropItem crop, Grid host)
     {
         var scale = Math.Max(0.1, _settings.Scale);
-        var width = Math.Max(4, crop.DisplayWidth * scale);
-        var height = Math.Max(4, crop.DisplayHeight * scale);
+        var width = Math.Max(crop.LayoutParts.Length > 0 ? 0.25 : 4, crop.DisplayWidth * scale);
+        var height = Math.Max(crop.LayoutParts.Length > 0 ? 0.25 : 4, crop.DisplayHeight * scale);
         host.Width = width;
         host.Height = height;
 
@@ -754,6 +754,10 @@ public partial class OverlayWindow : Window
         {
             contentBorder.Width = width;
             contentBorder.Height = height;
+            if (_images.TryGetValue(crop.Id,out var image) && crop.LayoutParts.Length > 0)
+            {
+                image.Width = width; image.Height = height; image.Stretch = Stretch.Fill;
+            }
             ApplyShapeClip(crop, contentBorder, width, height);
             ApplyRotationTransform(crop, contentBorder);
         }
@@ -796,8 +800,8 @@ public partial class OverlayWindow : Window
         var basePoint = GetBasePipPosition(crop);
         var left = basePoint.X + crop.PipOffsetX;
         var top = basePoint.Y + crop.PipOffsetY;
-        var width = Math.Max(4, crop.DisplayWidth * scale);
-        var height = Math.Max(4, crop.DisplayHeight * scale);
+        var width = Math.Max(crop.LayoutParts.Length > 0 ? 0.25 : 4, crop.DisplayWidth * scale);
+        var height = Math.Max(crop.LayoutParts.Length > 0 ? 0.25 : 4, crop.DisplayHeight * scale);
         return new Rect(left, top, width, height);
     }
 
@@ -904,7 +908,7 @@ public partial class OverlayWindow : Window
             if (_contentBorders.TryGetValue(crop.Id, out var border))
             {
                 // Keep the editor-selection cue separate from the persisted custom crop border.
-                if (selected && crop.BorderOpacity <= 0.001)
+                if (selected && crop.BorderOpacity <= 0.001 && crop.LayoutParts.Length == 0)
                 {
                     border.BorderBrush = new SolidColorBrush(Color.FromArgb(160, 112, 255, 190));
                     border.BorderThickness = new Thickness(1.2);
@@ -1327,13 +1331,11 @@ public partial class OverlayWindow : Window
             foreach (var target in _dragCrops.DistinctBy(c => c.Id))
             {
                 if (!_dragStartStates.TryGetValue(target.Id, out var state)) continue;
-                var aspect = state.DisplayWidth <= 0 ? 1.0 : state.DisplayHeight / state.DisplayWidth;
-                var newW = Math.Max(4, Math.Round(state.DisplayWidth + delta, 2));
-                var newH = Math.Max(4, Math.Round(newW * aspect, 2));
-                target.DisplayWidth = newW;
-                target.DisplayHeight = newH;
+                var factor = (state.DisplayWidth + delta) / Math.Max(0.25,state.DisplayWidth);
+                ResizeCropByFactor(target,state.DisplayWidth,state.DisplayHeight,factor);
                 if (_containers.TryGetValue(target.Id, out var targetHost)) LayoutCrop(target, targetHost);
             }
+            EnsureScaledCropsFitWindow();
             SaveSettingsThrottled();
             return;
         }
@@ -1367,12 +1369,35 @@ public partial class OverlayWindow : Window
         HistoryCheckpointRequested?.Invoke();
         foreach (var target in actionCrops)
         {
-            target.DisplayWidth = Math.Max(4, Math.Round(target.DisplayWidth * factor, 2));
-            target.DisplayHeight = Math.Max(4, Math.Round(target.DisplayHeight * factor, 2));
+            ResizeCropByFactor(target,target.DisplayWidth,target.DisplayHeight,factor);
             if (_containers.TryGetValue(target.Id, out var host)) LayoutCrop(target, host);
         }
+        EnsureScaledCropsFitWindow();
         SettingsService.Save(_settings);
+        PipBoundsChanged?.Invoke(this);
         e.Handled = true;
+    }
+
+    private static void ResizeCropByFactor(CropItem crop,double width,double height,double factor)
+    {
+        var minimum = crop.LayoutParts.Length > 0 ? 0.25 : 4;
+        width = Math.Max(minimum,width); height = Math.Max(minimum,height);
+        var lower = Math.Max(minimum/width,minimum/height);
+        var upper = Math.Max(lower,Math.Min(16384/width,16384/height));
+        factor = Math.Clamp(factor,lower,upper);
+        crop.DisplayWidth = Math.Max(minimum,Math.Round(width*factor,4));
+        crop.DisplayHeight = Math.Max(minimum,Math.Round(height*factor,4));
+    }
+
+    private void EnsureScaledCropsFitWindow()
+    {
+        var crops = GetVisibleCrops().ToList();
+        if (crops.Count == 0) return;
+        var rects = crops.Select(GetPipVisualBounds).ToList();
+        var neededWidth = Math.Max(80,rects.Max(q=>q.Right)+16);
+        var neededHeight = Math.Max(60,rects.Max(q=>q.Bottom)+16);
+        if (Width < neededWidth) Width = neededWidth;
+        if (Height < neededHeight) Height = neededHeight;
     }
 
     private void AddAlignmentMenuItems(ContextMenu menu, IReadOnlyList<CropItem> actionCrops)
@@ -1829,7 +1854,8 @@ public partial class OverlayWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg != WmNcHitTest || _settings.ClickThrough || _contextMenuOpen || !IsVisible)
+        if (msg != WmNcHitTest || _settings.ClickThrough || _contextMenuOpen || !IsVisible ||
+            (Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {
             return IntPtr.Zero;
         }

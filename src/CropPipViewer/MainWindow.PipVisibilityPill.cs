@@ -208,6 +208,7 @@ public partial class MainWindow
     private void TickPipVisibilityPillRuntime()
     {
         if (_pipVisibilityPillWindow == null || !_pipVisibilityPillWindow.IsVisible) return;
+        _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden || IsPipResolutionMismatch());
 
         if (_settings.PipPositionLockedToTarget)
         {
