@@ -500,8 +500,8 @@
                         <StackPanel Margin="10">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
                                 <TextBlock Text="필터키" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0"/>
-                                <Border x:Name="FilterKeysStateBadge" Width="54" Height="24" CornerRadius="12" Background="#9b2c2c" BorderBrush="#6e1f1f" BorderThickness="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="FilterKeysStateBadgeText" Text="OFF" Foreground="White" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border x:Name="FilterKeysStateBadge" Width="72" Height="24" CornerRadius="12" Background="#9b2c2c" BorderBrush="#6e1f1f" BorderThickness="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="FilterKeysStateBadgeText" Text="FK OFF" Foreground="White" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
 

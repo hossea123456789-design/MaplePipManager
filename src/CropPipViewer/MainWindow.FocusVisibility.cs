@@ -40,6 +40,7 @@ public partial class MainWindow
         _pipFocusVisibilityInitialized = true;
 
         _pipFocusVisibilityEnabled = LoadPipFocusVisibilityPreference();
+        InitializePipResolutionVisibilityOption();
         AddPipFocusVisibilityOptionToUi();
 
         _pipFocusVisibilityTimer.Tick += PipFocusVisibilityTimer_Tick;
@@ -67,7 +68,10 @@ public partial class MainWindow
         _pipFocusVisibilityCheck.Checked += PipFocusVisibilityCheck_Changed;
         _pipFocusVisibilityCheck.Unchecked += PipFocusVisibilityCheck_Changed;
         optionPanel.Children.Add(_pipFocusVisibilityCheck);
+    }
 
+    private void InitializePipResolutionVisibilityOption()
+    {
         PipResolutionVisibilityCheck.IsChecked = _settings.PipHideOnResolutionMismatch;
         PipResolutionVisibilityCheck.Checked += (_, _) => SetPipResolutionVisibilityEnabled(true);
         PipResolutionVisibilityCheck.Unchecked += (_, _) => SetPipResolutionVisibilityEnabled(false);
@@ -102,9 +106,13 @@ public partial class MainWindow
         _settings.PipHideOnResolutionMismatch = enabled;
         SaveSettings();
         ApplyPipFocusVisibilityState();
+        UpdateResolutionMatchUi();
+        UpdatePipVisibilityPillState();
         UpdateFilterKeysRuntime(applyWhenNeeded: true);
         if (StatusText != null)
-            StatusText.Text = enabled ? "해상도 불일치 시 PIP 숨김: ON" : "해상도 불일치 시 PIP 숨김: OFF";
+            StatusText.Text = IsPipResolutionMismatch()
+                ? "해상도 불일치 · PIP 자동 숨김 적용"
+                : enabled ? "해상도 불일치 시 PIP 숨김: ON" : "해상도 불일치 시 PIP 숨김: OFF";
         SettingsService.Log($"pip_resolution_visibility | enabled={enabled}");
     }
 
@@ -114,8 +122,9 @@ public partial class MainWindow
         var current = GetCurrentTargetResolution();
         var preset = _settings.Presets.ElementAtOrDefault(Math.Clamp(_settings.ActivePresetIndex, 0, PresetSlotCount - 1));
         var saved = GetSavedPresetResolution(preset);
-        return current is not null && saved is not null && !ResolutionEquals(current, saved)
-            && HasFilterKeysTargetConnection();
+        // Use exactly the same WGC resolution pair as the mismatch badge.
+        // FilterKeys connection validation is independent and must not veto hiding PiPs.
+        return current is not null && saved is not null && !ResolutionEquals(current, saved);
     }
 
     private void ApplyPipFocusVisibilityState()

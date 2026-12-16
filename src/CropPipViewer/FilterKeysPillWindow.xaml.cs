@@ -7,7 +7,7 @@ namespace CropPipViewer;
 
 public partial class FilterKeysPillWindow : Window
 {
-    public const double FixedWidth = 60;
+    public const double FixedWidth = 72;
     public const double FixedHeight = 20;
 
     private bool _isDragging;
@@ -97,10 +97,10 @@ public partial class FilterKeysPillWindow : Window
     {
         StateText.Text = badgeText switch
         {
-            "ON" => "ON",
-            "대기" => "대기",
-            "오류" => "오류",
-            _ => "OFF"
+            "ON" => "FK ON",
+            "대기" => "FK 대기",
+            "오류" => "FK 오류",
+            _ => "FK OFF"
         };
         ToolTip = detailText + (_dragLocked
             ? "\n클릭: 필터키 사용 ON/OFF\n위치 잠금: 드래그 이동 비활성"

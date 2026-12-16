@@ -172,6 +172,7 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             SettingsService.Log("main_loaded | v0.9.2_preset_transaction");
+            InitializePipFocusVisibilityFeature();
             UpdateFilterKeysPillVisibility();
             UpdatePipVisibilityPillVisibility();
             UpdateResolutionMatchUi();
@@ -498,7 +499,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            SetResolutionMatchBadge("불일치", Color.FromRgb(190, 70, 65));
+            SetResolutionMatchBadge(_settings.PipHideOnResolutionMismatch ? "불일치 · PIP OFF" : "불일치 · 자동 숨김 OFF", Color.FromRgb(190, 70, 65));
         }
 
         var presetTextBlocks = new[]
@@ -3462,7 +3463,7 @@ public partial class MainWindow : Window
     {
         if (FilterKeysStatusText != null) FilterKeysStatusText.Text = detailText;
         // 상태는 배지/알약에만 표시한다. 체크박스 Content를 바꾸면 폭이 달라져 UI가 줄바뀜될 수 있다.
-        if (FilterKeysStateBadgeText != null) FilterKeysStateBadgeText.Text = badgeText;
+        if (FilterKeysStateBadgeText != null) FilterKeysStateBadgeText.Text = "FK " + badgeText;
 
         var (background, border, dot) = GetFilterKeysVisualColors(kind);
         if (FilterKeysStateBadge != null)
