@@ -53,6 +53,7 @@ public partial class MainWindow
         }
 
         SaveSettings();
+        UpdateFilterKeysRuntime(applyWhenNeeded: true);
     }
 
     private void UpdatePipVisibilityPillVisibility()
@@ -96,7 +97,7 @@ public partial class MainWindow
         if (!_pipVisibilityPillWindow.IsVisible) _pipVisibilityPillWindow.Show();
         _pipVisibilityPillWindow.EnforceFixedSize();
         _pipVisibilityPillWindow.Topmost = true;
-        _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden);
+        _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden || IsPipResolutionMismatch());
         ReapplyPipVisibilityPillTopMost(force: true);
 
         if (_settings.PipPositionLockedToTarget)
@@ -125,7 +126,17 @@ public partial class MainWindow
 
     private void PipVisibilityPill_ToggleRequested()
     {
-        SetAllPipsTemporarilyHidden(!_allPipsTemporarilyHidden, "PIP 표시/숨김 알약");
+        TogglePipsUnlessResolutionBlocked("PIP 표시/숨김 알약");
+    }
+
+    private void TogglePipsUnlessResolutionBlocked(string reason)
+    {
+        if (IsPipResolutionMismatch())
+        {
+            StatusText.Text = "해상도 불일치로 PIP 자동 숨김 중 · 옵션 해제 또는 기준 해상도 다시 저장";
+            return;
+        }
+        SetAllPipsTemporarilyHidden(!_allPipsTemporarilyHidden, reason);
     }
 
     private void PipVisibilityPill_PresetMenuRequested(PipVisibilityPillWindow pill)
@@ -161,7 +172,7 @@ public partial class MainWindow
         // If it remains enabled, refresh its visual/topmost state after the switch.
         if (_pipVisibilityPillWindow != null)
         {
-            _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden);
+            _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden || IsPipResolutionMismatch());
             ReapplyPipVisibilityPillTopMost(force: true);
         }
     }
@@ -180,12 +191,15 @@ public partial class MainWindow
 
     private void UpdatePipVisibilityPillState()
     {
-        _pipVisibilityPillWindow?.SetPipsHidden(_allPipsTemporarilyHidden);
+        _pipVisibilityPillWindow?.SetPipsHidden(_allPipsTemporarilyHidden || IsPipResolutionMismatch());
 
         if (ToggleOverlayButton != null)
         {
-            ToggleOverlayButton.Content = _allPipsTemporarilyHidden ? "PiP 표시" : "PiP 숨김";
-            ToggleOverlayButton.ToolTip = _allPipsTemporarilyHidden
+            var resolutionBlocked = IsPipResolutionMismatch();
+            ToggleOverlayButton.Content = resolutionBlocked ? "PiP 자동 숨김" : _allPipsTemporarilyHidden ? "PiP 표시" : "PiP 숨김";
+            ToggleOverlayButton.ToolTip = resolutionBlocked
+                ? "기준 해상도 불일치로 자동 숨김 중입니다. 옵션을 끄거나 기준 해상도를 다시 저장하면 해제됩니다."
+                : _allPipsTemporarilyHidden
                 ? "현재 PIP가 숨겨져 있습니다. 클릭하면 PIP 알약과 동일하게 전체 PIP를 표시합니다."
                 : "현재 PIP가 표시 중입니다. 클릭하면 PIP 알약과 동일하게 전체 PIP를 숨깁니다.";
         }
@@ -330,7 +344,7 @@ public partial class MainWindow
 
             foreach (var overlay in GetAllOverlays().ToList())
             {
-                if (!overlay.IsVisible) overlay.Show();
+                ShowCombatOverlayIfAllowed(overlay);
                 if (_target != null && _capture != null) overlay.SetCapture(_capture, _target.Hwnd);
             }
 

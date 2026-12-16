@@ -959,6 +959,7 @@ public partial class MainWindow : Window
     {
         var baselineCaptured = CaptureTargetResolutionForExplicitPresetSave(force: false);
         SaveSettings();
+        ApplyPipFocusVisibilityState();
         var active = _settings.Presets.ElementAtOrDefault(_settings.ActivePresetIndex);
         if (active == null)
         {
@@ -985,6 +986,7 @@ public partial class MainWindow : Window
 
         if (!CaptureTargetResolutionForExplicitPresetSave(force: true)) return;
         SaveSettings();
+        ApplyPipFocusVisibilityState();
         var active = _settings.Presets.ElementAtOrDefault(_settings.ActivePresetIndex);
         StatusText.Text = active == null
             ? $"기준 해상도를 {current.Value.Width}x{current.Value.Height}로 저장했습니다."
@@ -1262,6 +1264,7 @@ public partial class MainWindow : Window
         SaveSettings();
         SettingsService.Log($"target_selected_wgc | {info.Title} | hwnd={info.Hwnd} | size={_capture!.SourceWidth}x{_capture.SourceHeight}");
         UpdateResolutionMatchUi();
+        ApplyPipFocusVisibilityState();
         StatusText.Text = $"대상 선택됨: {info.Title} / WGC 캡처 사용 중 / 해상도 {_capture!.SourceWidth}x{_capture.SourceHeight}";
         if (_settings.PipPositionLockedToTarget)
         {
@@ -1275,7 +1278,7 @@ public partial class MainWindow : Window
 
     private void ToggleOverlay_Click(object sender, RoutedEventArgs e)
     {
-        SetAllPipsTemporarilyHidden(!_allPipsTemporarilyHidden, "메인 PIP 토글 버튼");
+        TogglePipsUnlessResolutionBlocked("메인 PIP 토글 버튼");
     }
 
     private void ShowFilterKeysPillOnly_Click(object sender, RoutedEventArgs e)
@@ -1338,7 +1341,7 @@ public partial class MainWindow : Window
             mainPlacement?.TargetOffsetY ?? (Math.Abs(_settings.OverlayTargetOffsetY) > 0.01 ? _settings.OverlayTargetOffsetY : null),
             mainPlacement?.TargetBaselineWidth ?? 0,
             mainPlacement?.TargetBaselineHeight ?? 0);
-        _overlay.Show();
+        ShowCombatOverlayIfAllowed(_overlay);
         _overlay.SetPipBackgroundOpacity(GetPipBackgroundOpacity(MainPipKey), save: false);
         _overlay.SetCropOpacity(GetPipCropOpacity(MainPipKey));
         _overlay.SetCaptureRefreshOptions(_settings.CaptureIntervalMs, _settings.UseFrameArrivedRefresh, _settings.ShowCapturePerformanceStats);
@@ -1942,8 +1945,8 @@ public partial class MainWindow : Window
     {
         if (_detachedOverlays.TryGetValue(groupId, out var existing))
         {
-            existing.Show();
-            existing.Activate();
+            ShowCombatOverlayIfAllowed(existing);
+            if (existing.IsVisible) existing.Activate();
             return;
         }
 
@@ -1968,7 +1971,7 @@ public partial class MainWindow : Window
         WireOverlayEvents(detached);
         detached.SetTargetLockState(saved?.TargetOffsetX, saved?.TargetOffsetY, saved?.TargetBaselineWidth ?? 0, saved?.TargetBaselineHeight ?? 0);
         _detachedOverlays[groupId] = detached;
-        detached.Show();
+        ShowCombatOverlayIfAllowed(detached);
         detached.SetPipBackgroundOpacity(GetPipBackgroundOpacity(groupId), save: false);
         detached.SetCropOpacity(GetPipCropOpacity(groupId));
         detached.SetCaptureRefreshOptions(_settings.CaptureIntervalMs, _settings.UseFrameArrivedRefresh, _settings.ShowCapturePerformanceStats);
@@ -2444,7 +2447,7 @@ public partial class MainWindow : Window
     private void EnsureMainOverlayVisibleForCrops()
     {
         if (_overlay == null) return;
-        if (!_overlay.IsVisible) _overlay.Show();
+        ShowCombatOverlayIfAllowed(_overlay);
         if (_settings.TopMost) _overlay.Topmost = true;
     }
 
@@ -3313,6 +3316,8 @@ public partial class MainWindow : Window
     {
         if (FilterKeysStatusText == null) return;
 
+        if (TrySuppressFilterKeysForResolutionMismatch()) return;
+
         if (_filterKeysSuppressedByPipHide)
         {
             if (_filterKeysAppliedByThisApp) TryTurnOffFilterKeys("PIP 숨김 연동");
@@ -3382,7 +3387,8 @@ public partial class MainWindow : Window
 
     private void ApplyFilterKeysFromSettings(string reason, bool force = false)
     {
-        // Manual application must not bypass the connection requirement.
+        // Manual application must not bypass the connection or resolution-coupling requirement.
+        if (TrySuppressFilterKeysForResolutionMismatch()) return;
         if (!EnsureFilterKeysTargetConnection()) return;
 
         var signature = GetFilterKeysSignature();
@@ -3439,6 +3445,7 @@ public partial class MainWindow : Window
             SetFilterKeysVisualState("OFF", "필터키 OFF · 프리셋별 저장", FilterKeysVisualKind.Off);
             return;
         }
+        if (TrySuppressFilterKeysForResolutionMismatch()) return;
         if (!EnsureFilterKeysTargetConnection()) return;
         SetFilterKeysVisualState("대기", $"필터키 대기 · 입력 {_settings.FilterKeysAcceptDelayMs} / 반복 대기 {_settings.FilterKeysRepeatDelayMs} / 반복 간격 {_settings.FilterKeysRepeatRateMs}ms", FilterKeysVisualKind.Waiting);
     }

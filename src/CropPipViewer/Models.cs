@@ -11,6 +11,8 @@ public sealed class AppSettings
     // Preset slots: fixed to 6. ActivePresetIndex is zero-based.
     // The root AppSettings properties below represent the currently loaded preset
     // and are mirrored into Presets[ActivePresetIndex] on save/switch.
+    // Global opt-in; compare each active preset's own explicitly saved resolution.
+    public bool PipHideOnResolutionMismatch { get; set; } = false;
     public int ActivePresetIndex { get; set; } = 0;
     public List<PipPreset> Presets { get; set; } = new();
 

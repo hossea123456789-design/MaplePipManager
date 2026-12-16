@@ -16,6 +16,8 @@ public partial class MainWindow
 
     private readonly HashSet<string> _pipFocusAutoHiddenPipKeys = new(StringComparer.Ordinal);
     private CheckBox? _pipFocusVisibilityCheck;
+    private bool _pipResolutionCurrentlyAutoHidden;
+    private (int Width, int Height)? _lastPipVisibilityResolution;
     private bool _pipFocusVisibilityInitialized;
     private bool _pipFocusVisibilityEnabled;
     private bool _pipFocusCurrentlyAutoHidden;
@@ -65,6 +67,10 @@ public partial class MainWindow
         _pipFocusVisibilityCheck.Checked += PipFocusVisibilityCheck_Changed;
         _pipFocusVisibilityCheck.Unchecked += PipFocusVisibilityCheck_Changed;
         optionPanel.Children.Add(_pipFocusVisibilityCheck);
+
+        PipResolutionVisibilityCheck.IsChecked = _settings.PipHideOnResolutionMismatch;
+        PipResolutionVisibilityCheck.Checked += (_, _) => SetPipResolutionVisibilityEnabled(true);
+        PipResolutionVisibilityCheck.Unchecked += (_, _) => SetPipResolutionVisibilityEnabled(false);
     }
 
     private void PipFocusVisibilityCheck_Changed(object sender, RoutedEventArgs e)
@@ -79,7 +85,7 @@ public partial class MainWindow
         }
         else
         {
-            RestorePipsHiddenByFocusRule();
+            ApplyPipFocusVisibilityState();
             if (StatusText != null) StatusText.Text = "메이플 활성 시만 PIP 표시: OFF";
         }
 
@@ -91,21 +97,55 @@ public partial class MainWindow
         ApplyPipFocusVisibilityState();
     }
 
+    private void SetPipResolutionVisibilityEnabled(bool enabled)
+    {
+        _settings.PipHideOnResolutionMismatch = enabled;
+        SaveSettings();
+        ApplyPipFocusVisibilityState();
+        UpdateFilterKeysRuntime(applyWhenNeeded: true);
+        if (StatusText != null)
+            StatusText.Text = enabled ? "해상도 불일치 시 PIP 숨김: ON" : "해상도 불일치 시 PIP 숨김: OFF";
+        SettingsService.Log($"pip_resolution_visibility | enabled={enabled}");
+    }
+
+    private bool IsPipResolutionMismatch()
+    {
+        if (!_settings.PipHideOnResolutionMismatch) return false;
+        var current = GetCurrentTargetResolution();
+        var preset = _settings.Presets.ElementAtOrDefault(Math.Clamp(_settings.ActivePresetIndex, 0, PresetSlotCount - 1));
+        var saved = GetSavedPresetResolution(preset);
+        return current is not null && saved is not null && !ResolutionEquals(current, saved)
+            && HasFilterKeysTargetConnection();
+    }
+
     private void ApplyPipFocusVisibilityState()
     {
-        if (!_pipFocusVisibilityEnabled)
+        var current = GetCurrentTargetResolution();
+        if (_lastPipVisibilityResolution != current)
         {
-            RestorePipsHiddenByFocusRule();
-            return;
+            _lastPipVisibilityResolution = current;
+            UpdateResolutionMatchUi();
         }
 
-        if (IsPipFocusVisibilityContextAllowed())
-        {
-            RestorePipsHiddenByFocusRule();
-        }
-        else
-        {
+        var resolutionMismatch = IsPipResolutionMismatch();
+        var focusAllowed = !_pipFocusVisibilityEnabled || IsPipFocusVisibilityContextAllowed();
+        if (resolutionMismatch || !focusAllowed)
             HidePipsForFocusRule();
+        else
+            RestorePipsHiddenByFocusRule();
+
+        // Resolution blocking affects combat PiPs, not their control pills.
+        if (!focusAllowed)
+            HideControlPillsForFocusRule();
+        else
+            RestoreControlPillsHiddenByFocusRule();
+
+        if (_pipResolutionCurrentlyAutoHidden != resolutionMismatch)
+        {
+            _pipResolutionCurrentlyAutoHidden = resolutionMismatch;
+            UpdatePipVisibilityPillState();
+            UpdateFilterKeysRuntime(applyWhenNeeded: true);
+            SettingsService.Log($"pip_resolution_auto_hidden | hidden={resolutionMismatch} | current={FormatResolution(current)}");
         }
     }
 
@@ -127,50 +167,50 @@ public partial class MainWindow
 
     private bool IsPipFocusVisibilityDisplayAllowedNow()
     {
-        return !_pipFocusVisibilityEnabled || IsPipFocusVisibilityContextAllowed();
+        return !IsPipResolutionMismatch() && (!_pipFocusVisibilityEnabled || IsPipFocusVisibilityContextAllowed());
     }
 
     private void HidePipsForFocusRule()
     {
-        // Already hidden for this focus transition. Avoid repeated Hide() calls every 100 ms.
-        if (_pipFocusCurrentlyAutoHidden) return;
-
-        _pipFocusAutoHiddenPipKeys.Clear();
+        // Inspect new/recreated overlays as well as those present at the transition.
+        if (!_pipFocusCurrentlyAutoHidden)
+            _pipFocusAutoHiddenPipKeys.Clear();
+        _pipFocusCurrentlyAutoHidden = true;
         foreach (var overlay in GetAllOverlays().ToList())
         {
             if (!overlay.IsVisible) continue;
-            _pipFocusAutoHiddenPipKeys.Add(GetPipKey(overlay));
+            if (!_allPipsTemporarilyHidden)
+                _pipFocusAutoHiddenPipKeys.Add(GetPipKey(overlay));
             overlay.Hide();
         }
 
-        _pipFocusAutoHidBurstMonitor = _burstMonitorWindow?.IsVisible == true;
-        if (_pipFocusAutoHidBurstMonitor)
+        if (_burstMonitorWindow?.IsVisible == true)
         {
-            _burstMonitorWindow!.Hide();
+            if (!_allPipsTemporarilyHidden) _pipFocusAutoHidBurstMonitor = true;
+            _burstMonitorWindow.Hide();
         }
+    }
 
-        _pipFocusAutoHidFilterKeysPill = _filterKeysPillWindow?.IsVisible == true;
-        if (_pipFocusAutoHidFilterKeysPill)
+    private void HideControlPillsForFocusRule()
+    {
+        if (_filterKeysPillWindow?.IsVisible == true)
         {
+            _pipFocusAutoHidFilterKeysPill = true;
             _filterKeysPillWindow!.Hide();
         }
 
-        _pipFocusAutoHidPipVisibilityPill = _pipVisibilityPillWindow?.IsVisible == true;
-        if (_pipFocusAutoHidPipVisibilityPill)
+        if (_pipVisibilityPillWindow?.IsVisible == true)
         {
+            _pipFocusAutoHidPipVisibilityPill = true;
             _pipVisibilityPillWindow!.Hide();
         }
-
-        _pipFocusCurrentlyAutoHidden = true;
     }
 
     private void RestorePipsHiddenByFocusRule()
     {
         if (!_pipFocusCurrentlyAutoHidden &&
             _pipFocusAutoHiddenPipKeys.Count == 0 &&
-            !_pipFocusAutoHidBurstMonitor &&
-            !_pipFocusAutoHidFilterKeysPill &&
-            !_pipFocusAutoHidPipVisibilityPill)
+            !_pipFocusAutoHidBurstMonitor)
         {
             return;
         }
@@ -178,7 +218,7 @@ public partial class MainWindow
         foreach (var key in _pipFocusAutoHiddenPipKeys.ToList())
         {
             var overlay = GetOverlayByPipKey(key);
-            if (overlay == null || overlay.IsVisible) continue;
+            if (_allPipsTemporarilyHidden || overlay == null || overlay.IsVisible) continue;
 
             try
             {
@@ -195,7 +235,7 @@ public partial class MainWindow
 
         if (_pipFocusAutoHidBurstMonitor)
         {
-            if (_burstMonitorWindow == null && _settings.BurstMonitorVisible)
+            if (_burstMonitorWindow == null && _settings.BurstMonitorVisible && !_allPipsTemporarilyHidden)
             {
                 UpdateBurstMonitorVisibility();
             }
@@ -216,7 +256,11 @@ public partial class MainWindow
             }
         }
         _pipFocusAutoHidBurstMonitor = false;
+        _pipFocusCurrentlyAutoHidden = false;
+    }
 
+    private void RestoreControlPillsHiddenByFocusRule()
+    {
         if (_pipFocusAutoHidFilterKeysPill)
         {
             if (_filterKeysPillWindow == null && _settings.FilterKeysPillVisible)
@@ -254,7 +298,7 @@ public partial class MainWindow
                 try
                 {
                     _pipVisibilityPillWindow.Show();
-                    _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden);
+                    _pipVisibilityPillWindow.SetPipsHidden(_allPipsTemporarilyHidden || IsPipResolutionMismatch());
                     if (_settings.PipPositionLockedToTarget)
                     {
                         ApplyPipVisibilityPillTargetLockedPosition();
@@ -267,7 +311,31 @@ public partial class MainWindow
             }
         }
         _pipFocusAutoHidPipVisibilityPill = false;
-        _pipFocusCurrentlyAutoHidden = false;
+    }
+
+    private void ShowCombatOverlayIfAllowed(OverlayWindow overlay)
+    {
+        if (_allPipsTemporarilyHidden) return;
+        if (!IsPipFocusVisibilityDisplayAllowedNow())
+        {
+            // Remember desired visibility even when a new preset creates PiPs while blocked.
+            if (!_pipFocusCurrentlyAutoHidden)
+                _pipFocusAutoHiddenPipKeys.Clear();
+            _pipFocusCurrentlyAutoHidden = true;
+            _pipFocusAutoHiddenPipKeys.Add(GetPipKey(overlay));
+            if (overlay.IsVisible) overlay.Hide();
+            return;
+        }
+        if (!overlay.IsVisible) overlay.Show();
+    }
+
+    private bool TrySuppressFilterKeysForResolutionMismatch()
+    {
+        if (!_settings.PipHideTurnsOffFilterKeys || !IsPipResolutionMismatch()) return false;
+        if (_filterKeysAppliedByThisApp) TryTurnOffFilterKeys("해상도 불일치 PIP 숨김 연동");
+        if (!_filterKeysAppliedByThisApp)
+            SetFilterKeysVisualState("OFF", "필터키 OFF · 해상도 불일치 PIP 숨김", FilterKeysVisualKind.Off);
+        return true;
     }
 
     private static bool LoadPipFocusVisibilityPreference()
