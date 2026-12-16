@@ -357,7 +357,7 @@ public partial class MainWindow
         if (_filterKeysSuppressedByPipHide || !_settings.FilterKeysEnabled) return;
 
         _filterKeysSuppressedByPipHide = true;
-        TryTurnOffFilterKeys("PIP 숨김 연동", force: true);
+        TryTurnOffFilterKeys("PIP 숨김 연동", force: HasFilterKeysTargetConnection());
         UpdateFilterKeysRuntime(applyWhenNeeded: false);
         SettingsService.Log("filterkeys_pip_hide_suppressed | configured_enabled=true");
     }

@@ -3327,7 +3327,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_settings.FilterKeysMapleOnly && !IsMapleForeground())
+        if (!EnsureFilterKeysTargetConnection()) return;
+
+        if (_settings.FilterKeysMapleOnly && !IsSelectedTargetForeground())
         {
             if (_filterKeysAppliedByThisApp) TryTurnOffFilterKeys("메이플 비활성");
             else SetFilterKeysVisualState("대기", "필터키 대기 · 메이플 포커스 아님", FilterKeysVisualKind.Waiting);
@@ -3344,8 +3346,45 @@ public partial class MainWindow : Window
         SetFilterKeysVisualState("ON", $"필터키 ON · 입력 {_settings.FilterKeysAcceptDelayMs}ms / 대기 {_settings.FilterKeysRepeatDelayMs}ms / 간격 {_settings.FilterKeysRepeatRateMs}ms", FilterKeysVisualKind.On);
     }
 
+    // A selected ComboBox item or a matching window title is not a WGC connection.
+    private bool HasFilterKeysTargetConnection()
+    {
+        var target = _target;
+        var capture = _capture;
+        if (target == null || target.Hwnd == IntPtr.Zero || target.ProcessId <= 0 ||
+            capture == null || !capture.IsCapturing || capture.TargetHwnd != target.Hwnd ||
+            !NativeMethods.IsWindow(target.Hwnd))
+        {
+            return false;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(target.Hwnd, out var pid);
+        return pid != 0 && pid == (uint)target.ProcessId;
+    }
+
+    private bool EnsureFilterKeysTargetConnection()
+    {
+        if (HasFilterKeysTargetConnection()) return true;
+
+        // Only release FilterKeys applied by this app; do not alter external Windows settings.
+        if (_filterKeysAppliedByThisApp)
+        {
+            TryTurnOffFilterKeys("대상 창 미연결");
+        }
+
+        // Preserve the error state and retry on the next runtime tick if release failed.
+        if (!_filterKeysAppliedByThisApp)
+        {
+            SetFilterKeysVisualState("대기", "필터키 대기 · 대상 창 미연결", FilterKeysVisualKind.Waiting);
+        }
+        return false;
+    }
+
     private void ApplyFilterKeysFromSettings(string reason, bool force = false)
     {
+        // Manual application must not bypass the connection requirement.
+        if (!EnsureFilterKeysTargetConnection()) return;
+
         var signature = GetFilterKeysSignature();
         if (!force && _filterKeysAppliedByThisApp && _lastAppliedFilterKeysSignature == signature)
         {
@@ -3400,6 +3439,7 @@ public partial class MainWindow : Window
             SetFilterKeysVisualState("OFF", "필터키 OFF · 프리셋별 저장", FilterKeysVisualKind.Off);
             return;
         }
+        if (!EnsureFilterKeysTargetConnection()) return;
         SetFilterKeysVisualState("대기", $"필터키 대기 · 입력 {_settings.FilterKeysAcceptDelayMs} / 반복 대기 {_settings.FilterKeysRepeatDelayMs} / 반복 간격 {_settings.FilterKeysRepeatRateMs}ms", FilterKeysVisualKind.Waiting);
     }
 
@@ -3655,23 +3695,6 @@ public partial class MainWindow : Window
         }
         ReapplyFilterKeysPillTopMost(force: true);
         SaveSettings();
-    }
-
-    private bool IsMapleForeground()
-    {
-        var foreground = NativeMethods.GetForegroundWindow();
-        if (foreground == IntPtr.Zero) return false;
-
-        NativeMethods.GetWindowThreadProcessId(foreground, out var foregroundPid);
-        if (_target != null && _target.ProcessId > 0 && foregroundPid == _target.ProcessId) return true;
-
-        var length = NativeMethods.GetWindowTextLength(foreground);
-        if (length <= 0) return false;
-        var builder = new System.Text.StringBuilder(length + 1);
-        _ = NativeMethods.GetWindowText(foreground, builder, builder.Capacity);
-        var title = builder.ToString();
-        return title.Contains("MapleStory", StringComparison.OrdinalIgnoreCase)
-            || title.Contains("메이플", StringComparison.OrdinalIgnoreCase);
     }
 
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e)

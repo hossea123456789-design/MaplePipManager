@@ -503,8 +503,8 @@
                             </StackPanel>
 
                             <UniformGrid Columns="2" Margin="0,0,0,6">
-                                <CheckBox x:Name="FilterKeysEnabledCheck" Content="사용" Style="{StaticResource OptionCheck}" ToolTip="현재 프리셋의 필터키 값을 Windows 필터 키에 적용합니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
-                                <CheckBox x:Name="FilterKeysMapleOnlyCheck" Content="메이플 활성 시만" Style="{StaticResource OptionCheck}" ToolTip="메이플스토리가 포커스일 때만 필터키를 켜고, 다른 창에서는 끕니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
+                                <CheckBox x:Name="FilterKeysEnabledCheck" Content="사용" Style="{StaticResource OptionCheck}" ToolTip="대상 창 연결 후 현재 프리셋의 필터키 값을 Windows 필터 키에 적용합니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
+                                <CheckBox x:Name="FilterKeysMapleOnlyCheck" Content="메이플 활성 시만" Style="{StaticResource OptionCheck}" ToolTip="연결된 대상 창의 프로세스가 포커스일 때만 필터키를 켜고, 다른 창에서는 끕니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
                                 <CheckBox x:Name="FilterKeysTurnOffOnExitCheck" Content="종료 시 끄기" Style="{StaticResource OptionCheck}" ToolTip="프로그램 종료 시 필터키를 끕니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
                                 <CheckBox x:Name="FilterKeysPillVisibleCheck" Content="PIP 버튼" Style="{StaticResource OptionCheck}" ToolTip="작은 알약 모양 필터키 PIP 버튼을 띄웁니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
                                 <CheckBox x:Name="FilterKeysPillDragLockedCheck" Content="알약 위치 잠금" Style="{StaticResource OptionCheck}" ToolTip="알약 버튼을 눌러 ON/OFF 할 때 미세하게 움직이지 않도록 드래그 이동을 막습니다." Checked="FilterKeysOptionChanged" Unchecked="FilterKeysOptionChanged"/>
