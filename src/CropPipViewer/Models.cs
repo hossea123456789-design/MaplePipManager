@@ -13,6 +13,8 @@ public sealed class AppSettings
     // and are mirrored into Presets[ActivePresetIndex] on save/switch.
     // Global opt-in; compare each active preset's own explicitly saved resolution.
     public bool PipHideOnResolutionMismatch { get; set; } = false;
+    public int PipToggleHotkeyModifiers { get; set; } = 6;
+    public int PipToggleHotkeyVirtualKey { get; set; } = 0x79;
     public int ActivePresetIndex { get; set; } = 0;
     public List<PipPreset> Presets { get; set; } = new();
 
@@ -349,6 +351,21 @@ public sealed class BurstCalibrationProfile
     public DateTime? CooldownLearnedUtc { get; set; }
 }
 
+public sealed record CropMaskPart(int X, int Y, int Width, int Height, CropShape Shape, GeometryCombineMode Operation);
+
+public sealed record CropLayoutPart
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; } = 1;
+    public int Height { get; set; } = 1;
+    public int OutputX { get; set; }
+    public int OutputY { get; set; }
+    public int OutputWidth { get; set; } = 1;
+    public int OutputHeight { get; set; } = 1;
+    public int Rotation { get; set; }
+}
+
 public sealed class CropTemplate
 {
     public int X { get; set; }
@@ -356,6 +373,7 @@ public sealed class CropTemplate
     public int Width { get; set; }
     public int Height { get; set; }
     public CropShape Shape { get; set; } = CropShape.Rectangle;
+    public CropMaskPart[] MaskParts { get; set; } = Array.Empty<CropMaskPart>();
     public string BorderColorHex { get; set; } = "#00FF7F";
     public double BorderOpacity { get; set; } = 0;
 
@@ -369,6 +387,7 @@ public sealed class CropTemplate
         Width = crop.Width,
         Height = crop.Height,
         Shape = crop.Shape,
+        MaskParts = crop.MaskParts.ToArray(),
         BorderColorHex = string.IsNullOrWhiteSpace(crop.BorderColorHex) ? "#00FF7F" : crop.BorderColorHex,
         BorderOpacity = crop.BorderOpacity
     };
@@ -404,6 +423,8 @@ public sealed class CropItem : INotifyPropertyChanged
     private double _pipOffsetX;
     private double _pipOffsetY;
     private CropShape _shape = CropShape.Rectangle;
+    private CropMaskPart[] _maskParts = Array.Empty<CropMaskPart>();
+    private CropLayoutPart[] _layoutParts = Array.Empty<CropLayoutPart>();
     private BurstRole _burstRole = BurstRole.None;
     private string _borderColorHex = "#00FF7F";
     private double _borderOpacity;
@@ -517,8 +538,29 @@ public sealed class CropItem : INotifyPropertyChanged
         }
     }
 
+    public CropMaskPart[] MaskParts
+    {
+        get => _maskParts;
+        set
+        {
+            if (SetField(ref _maskParts, value ?? Array.Empty<CropMaskPart>()))
+                OnPropertyChanged(nameof(ShapeName));
+        }
+    }
+
+    public CropLayoutPart[] LayoutParts
+    {
+        get => _layoutParts;
+        set
+        {
+            if (SetField(ref _layoutParts, value ?? Array.Empty<CropLayoutPart>()))
+                OnPropertyChanged(nameof(ShapeName));
+        }
+    }
+
     [JsonIgnore]
-    public string ShapeName => Shape.ToKoreanName();
+    public string ShapeName => (MaskParts.Length > 0 ? "복합 도형" : Shape.ToKoreanName())
+        + (LayoutParts.Length > 0 ? " · 재배치" : "");
 
     // Optional role used by the burst cooldown monitor. One crop can belong to one burst role.
     public BurstRole BurstRole

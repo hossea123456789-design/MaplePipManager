@@ -23,6 +23,19 @@
                 <TextBlock x:Name="ShapeHintText" Text="원형/정사각형/마름모는 드래그 시 정사각형 기준으로 잡힙니다."
                            Foreground="#B9D8CF" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0"/>
             </StackPanel>
+            <WrapPanel Margin="0,7,0,0">
+                <TextBlock Text="도형 연산" Foreground="White" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="MaskOperationCombo" Width="155" Height="28" Margin="0,0,8,0" SelectionChanged="MaskOperation_Changed">
+                    <ComboBoxItem Content="새 선택 / 이동" Tag="Replace" IsSelected="True"/>
+                    <ComboBoxItem Content="합치기 (Union)" Tag="Union"/>
+                    <ComboBoxItem Content="빼기 (Subtract)" Tag="Exclude"/>
+                    <ComboBoxItem Content="교차 (Intersect)" Tag="Intersect"/>
+                    <ComboBoxItem Content="결합 (XOR)" Tag="Xor"/>
+                </ComboBox>
+                <Button Content="이전 도형 취소" Width="112" Height="28" Click="UndoMask_Click" Margin="0,0,8,0"/>
+                <Button Content="전체 초기화" Width="100" Height="28" Click="ClearMask_Click" Margin="0,0,8,0"/>
+                <TextBlock x:Name="MaskInfoText" Foreground="#B9D8CF" VerticalAlignment="Center" Text="첫 도형을 선택한 뒤 연산을 선택하세요."/>
+            </WrapPanel>
             <TextBlock x:Name="HintText" Text="기존 영역이 있으면 초록 박스로 먼저 표시됩니다. 초록 박스를 클릭하면 바로 위치 이동 모드가 켜집니다. 박스 밖을 드래그하면 새 영역을 다시 잡습니다."
                        Foreground="#B9D8CF" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
         </StackPanel>

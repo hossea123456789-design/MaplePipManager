@@ -290,7 +290,7 @@ public partial class OverlayWindow : Window
     {
         if (sender is not CropItem crop) return;
 
-        if (e.PropertyName is nameof(CropItem.Enabled) or nameof(CropItem.Shape) or nameof(CropItem.ShapeName) or nameof(CropItem.DetachedGroupIdRuntime) or nameof(CropItem.IsDetachedRuntime))
+        if (e.PropertyName is nameof(CropItem.Enabled) or nameof(CropItem.Shape) or nameof(CropItem.ShapeName) or nameof(CropItem.MaskParts) or nameof(CropItem.LayoutParts) or nameof(CropItem.DetachedGroupIdRuntime) or nameof(CropItem.IsDetachedRuntime))
         {
             QueueRefreshItems();
             return;
@@ -823,6 +823,16 @@ public partial class OverlayWindow : Window
 
     private static void ApplyShapeClip(CropItem crop, FrameworkElement element, double width, double height)
     {
+        if (crop.LayoutParts.Length > 0)
+        {
+            element.Clip = null; // each live slice has already been masked
+            return;
+        }
+        if (crop.MaskParts.Length > 0)
+        {
+            element.Clip = CropGeometry.DisplayMask(crop, width, height);
+            return;
+        }
         element.Clip = crop.Shape switch
         {
             CropShape.Circle => new EllipseGeometry(new Rect(0, 0, width, height)),
@@ -945,7 +955,9 @@ public partial class OverlayWindow : Window
 
     private static Shape BuildExternalHighlightShape(CropItem crop)
     {
-        Shape shape = crop.Shape switch
+        Shape shape = crop.MaskParts.Length > 0 || crop.LayoutParts.Length > 0
+            ? new System.Windows.Shapes.Path { Stretch = Stretch.None }
+            : crop.Shape switch
         {
             CropShape.Circle => new Ellipse(),
             CropShape.Diamond => new Polygon(),
@@ -1012,7 +1024,9 @@ public partial class OverlayWindow : Window
 
     private static Shape BuildCropBorderShape(CropItem crop)
     {
-        Shape shape = crop.Shape switch
+        Shape shape = crop.MaskParts.Length > 0 || crop.LayoutParts.Length > 0
+            ? new System.Windows.Shapes.Path { Stretch = Stretch.None }
+            : crop.Shape switch
         {
             CropShape.Circle => new Ellipse(),
             CropShape.Diamond => new Polygon(),
@@ -1031,6 +1045,10 @@ public partial class OverlayWindow : Window
     {
         shape.Width = width;
         shape.Height = height;
+        if (shape is System.Windows.Shapes.Path path)
+        {
+            path.Data = CropGeometry.DisplayMask(crop, width, height);
+        }
         if (shape is Polygon polygon)
         {
             polygon.Points = new PointCollection
@@ -1198,8 +1216,11 @@ public partial class OverlayWindow : Window
                 var source = _capture.GetLatestCrop(new Int32Rect(crop.X, crop.Y, crop.Width, crop.Height));
                 if (source != null)
                 {
-                    _lastCropFrameById[crop.Id] = source;
-                    image.Source = source;
+                    ImageSource displaySource = crop.LayoutParts.Length > 0
+                        ? CropGeometry.Render(crop, source)
+                        : source;
+                    _lastCropFrameById[crop.Id] = displaySource;
+                    image.Source = displaySource;
                 }
                 if (_containers.TryGetValue(crop.Id, out var host)) LayoutCrop(crop, host);
             }

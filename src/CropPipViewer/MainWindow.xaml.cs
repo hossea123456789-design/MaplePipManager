@@ -173,6 +173,7 @@ public partial class MainWindow : Window
         {
             SettingsService.Log("main_loaded | v0.9.2_preset_transaction");
             InitializePipFocusVisibilityFeature();
+            InitializePipHotkey();
             UpdateFilterKeysPillVisibility();
             UpdatePipVisibilityPillVisibility();
             UpdateResolutionMatchUi();
@@ -846,6 +847,8 @@ public partial class MainWindow : Window
         PipOffsetX = crop.PipOffsetX,
         PipOffsetY = crop.PipOffsetY,
         Shape = crop.Shape,
+        MaskParts = crop.MaskParts.ToArray(),
+        LayoutParts = crop.LayoutParts.Select(part => part with { }).ToArray(),
         BurstRole = crop.BurstRole,
         BorderColorHex = string.IsNullOrWhiteSpace(crop.BorderColorHex) ? "#00FF7F" : crop.BorderColorHex,
         BorderOpacity = Math.Clamp(crop.BorderOpacity, 0, 1),
@@ -1167,7 +1170,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName is nameof(CropItem.Enabled) or nameof(CropItem.Shape) or nameof(CropItem.ShapeName) or nameof(CropItem.X) or nameof(CropItem.Y) or nameof(CropItem.Width) or nameof(CropItem.Height) or nameof(CropItem.DetachedGroupIdRuntime) or nameof(CropItem.IsDetachedRuntime) or nameof(CropItem.BorderColorHex) or nameof(CropItem.BorderOpacity))
+        if (e.PropertyName is nameof(CropItem.Enabled) or nameof(CropItem.Shape) or nameof(CropItem.ShapeName) or nameof(CropItem.MaskParts) or nameof(CropItem.LayoutParts) or nameof(CropItem.X) or nameof(CropItem.Y) or nameof(CropItem.Width) or nameof(CropItem.Height) or nameof(CropItem.DetachedGroupIdRuntime) or nameof(CropItem.IsDetachedRuntime) or nameof(CropItem.BorderColorHex) or nameof(CropItem.BorderOpacity))
         {
             QueueRefreshAllOverlays();
             if (e.PropertyName is nameof(CropItem.BorderColorHex) or nameof(CropItem.BorderOpacity)) UpdateCropBorderEditorUi();
@@ -1407,6 +1410,7 @@ public partial class MainWindow : Window
             DisplayWidth = r.Width,
             DisplayHeight = r.Height,
             Shape = selector.SelectedShape,
+            MaskParts = selector.SelectedMaskParts.ToArray(),
             BorderColorHex = _copiedCropTemplate?.BorderColorHex ?? "#00FF7F",
             BorderOpacity = _copiedCropTemplate?.BorderOpacity ?? 0
         };
@@ -1454,7 +1458,9 @@ public partial class MainWindow : Window
 
                 var source = _capture.GetLatestCrop(new Int32Rect(crop.X, crop.Y, crop.Width, crop.Height));
                 if (source == null) continue;
-                crop.Thumbnail = CreateGridThumbnail(source);
+                crop.Thumbnail = crop.MaskParts.Length > 0 || crop.LayoutParts.Length > 0
+                    ? CropGeometry.Render(crop, source)
+                    : CreateGridThumbnail(source);
             }
         }
         catch (Exception ex)
@@ -2454,6 +2460,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (TryCapturePipHotkey(e)) return;
         if (_awaitingBurstTriggerKeyRole is BurstRole captureRole)
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -2920,16 +2927,22 @@ public partial class MainWindow : Window
         }
 
         var initial = new System.Windows.Int32Rect(crop.X, crop.Y, crop.Width, crop.Height);
-        var selector = new PreviewCropWindow($"크롭 편집 - {crop.Name}", frame, initial, crop.Shape, _copiedCropTemplate) { Owner = this };
+        var selector = new PreviewCropWindow($"크롭 편집 - {crop.Name}", frame, initial, crop.Shape, _copiedCropTemplate, crop.MaskParts) { Owner = this };
         var dialogResult = selector.ShowDialog();
         if (selector.CopiedTemplate is not null) _copiedCropTemplate = selector.CopiedTemplate;
         if (dialogResult != true || selector.SelectedRegion is not System.Windows.Int32Rect r) return;
         if (r.Width < 5 || r.Height < 5) return;
 
         PushHistoryCheckpoint();
+        var sizeChanged = crop.Width != r.Width || crop.Height != r.Height;
         crop.ApplyRegion(r, selector.SelectedShape);
-        crop.DisplayWidth = r.Width;
-        crop.DisplayHeight = r.Height;
+        crop.MaskParts = selector.SelectedMaskParts.ToArray();
+        if (sizeChanged) crop.LayoutParts = Array.Empty<CropLayoutPart>();
+        if (crop.LayoutParts.Length == 0)
+        {
+            crop.DisplayWidth = r.Width;
+            crop.DisplayHeight = r.Height;
+        }
         RefreshAllOverlays();
         SaveSettings();
         UpdateCropThumbnails(force: true);
@@ -2997,6 +3010,9 @@ public partial class MainWindow : Window
         };
         edit.Click += async (_, _) => await EditCropAsync(selected.First());
         menu.Items.Add(edit);
+        var layout = new MenuItem { Header = "크롭 변형 / 조각 재배치", Padding = new Thickness(12, 6, 12, 6), IsEnabled = selected.Count == 1 };
+        layout.Click += (_, _) => EditCropLayout(selected.First());
+        menu.Items.Add(layout);
 
         var delete = new MenuItem
         {
@@ -5483,6 +5499,8 @@ public partial class MainWindow : Window
         public double PipOffsetX { get; init; }
         public double PipOffsetY { get; init; }
         public CropShape Shape { get; init; }
+        public CropMaskPart[] MaskParts { get; init; } = Array.Empty<CropMaskPart>();
+        public CropLayoutPart[] LayoutParts { get; init; } = Array.Empty<CropLayoutPart>();
         public BurstRole BurstRole { get; init; }
         public string BorderColorHex { get; init; } = "#00FF7F";
         public double BorderOpacity { get; init; }
@@ -5494,7 +5512,7 @@ public partial class MainWindow : Window
             DisplayX.ToString("0.##"), DisplayY.ToString("0.##"),
             DisplayWidth.ToString("0.##"), DisplayHeight.ToString("0.##"),
             PipOffsetX.ToString("0.##"), PipOffsetY.ToString("0.##"),
-            Shape, BurstRole, BorderColorHex, BorderOpacity.ToString("0.##"), RotationAngle.ToString("0.##"), DetachedGroupIdRuntime ?? "");
+            Shape, System.Text.Json.JsonSerializer.Serialize(MaskParts), System.Text.Json.JsonSerializer.Serialize(LayoutParts), BurstRole, BorderColorHex, BorderOpacity.ToString("0.##"), RotationAngle.ToString("0.##"), DetachedGroupIdRuntime ?? "");
 
         public static CropSnapshot FromCrop(CropItem crop) => new()
         {
@@ -5512,6 +5530,8 @@ public partial class MainWindow : Window
             PipOffsetX = crop.PipOffsetX,
             PipOffsetY = crop.PipOffsetY,
             Shape = crop.Shape,
+        MaskParts = crop.MaskParts.ToArray(),
+        LayoutParts = crop.LayoutParts.Select(part => part with { }).ToArray(),
             BurstRole = crop.BurstRole,
             BorderColorHex = crop.BorderColorHex,
             BorderOpacity = crop.BorderOpacity,
@@ -5535,6 +5555,8 @@ public partial class MainWindow : Window
             PipOffsetX = PipOffsetX,
             PipOffsetY = PipOffsetY,
             Shape = Shape,
+            MaskParts = MaskParts.ToArray(),
+            LayoutParts = LayoutParts.Select(part => part with { }).ToArray(),
             BurstRole = BurstRole,
             BorderColorHex = BorderColorHex,
             BorderOpacity = BorderOpacity,

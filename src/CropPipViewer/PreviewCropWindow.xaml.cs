@@ -34,13 +34,66 @@ public partial class PreviewCropWindow : Window
 
     public Int32Rect? SelectedRegion { get; private set; }
     public CropShape SelectedShape { get; private set; } = CropShape.Rectangle;
+    public CropMaskPart[] SelectedMaskParts { get; private set; } = Array.Empty<CropMaskPart>();
+    private CropShape _drawShape = CropShape.Rectangle;
+    private (Int32Rect? Region, CropShape Shape, CropMaskPart[] Parts) _beforeDrag;
+    private readonly Stack<(Int32Rect? Region, CropShape Shape, CropMaskPart[] Parts)> _maskHistory = new();
 
-    public PreviewCropWindow(string title, BitmapSource source, Int32Rect? initialRegion = null, CropShape initialShape = CropShape.Rectangle, CropTemplate? pasteTemplate = null)
+    private bool IsCombining => (MaskOperationCombo?.SelectedItem as ComboBoxItem)?.Tag is string tag && tag != "Replace";
+    private GeometryCombineMode SelectedOperation => Enum.TryParse<GeometryCombineMode>((MaskOperationCombo?.SelectedItem as ComboBoxItem)?.Tag as string, out var mode) ? mode : GeometryCombineMode.Union;
+    private (Int32Rect? Region, CropShape Shape, CropMaskPart[] Parts) Snapshot() => (SelectedRegion, SelectedShape, SelectedMaskParts.ToArray());
+
+    private void RestoreSelection((Int32Rect? Region, CropShape Shape, CropMaskPart[] Parts) state)
+    {
+        SelectedRegion = state.Region;
+        SelectedShape = state.Shape;
+        SelectedMaskParts = state.Parts;
+        SelectionShape.Visibility = SelectedRegion is null ? Visibility.Collapsed : Visibility.Visible;
+        MoveModeButton.Visibility = SelectionShape.Visibility;
+        if (SelectedRegion is Int32Rect rect) DrawRegion(rect);
+        _keyboardMoveEnabled = false;
+        UpdateMoveModeUi();
+        UpdateMaskInfo();
+    }
+
+    private void UpdateMaskInfo()
+    {
+        if (MaskInfoText == null) return;
+        MaskInfoText.Text = SelectedRegion is Int32Rect rect
+            ? $"도형 {(SelectedMaskParts.Length == 0 ? 1 : SelectedMaskParts.Length)}개 · {rect.Width}×{rect.Height}px"
+            : "첫 도형을 선택한 뒤 연산을 선택하세요.";
+    }
+
+    private void MaskOperation_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (MaskInfoText == null) return;
+        _keyboardMoveEnabled = false;
+        UpdateMoveModeUi();
+        HintText.Text = IsCombining ? "추가할 도형을 드래그하세요. 기존 영역 내부에서도 새 도형을 그릴 수 있습니다." : "영역 클릭=이동, 영역 밖 드래그=새 선택";
+    }
+
+    private void UndoMask_Click(object sender, RoutedEventArgs e)
+    {
+        StopPointerModes(true);
+        if (_maskHistory.Count > 0) RestoreSelection(_maskHistory.Pop());
+    }
+
+    private void ClearMask_Click(object sender, RoutedEventArgs e)
+    {
+        StopPointerModes(true);
+        _maskHistory.Push(Snapshot());
+        RestoreSelection((null, _drawShape, Array.Empty<CropMaskPart>()));
+        MaskOperationCombo.SelectedIndex = 0;
+    }
+
+    public PreviewCropWindow(string title, BitmapSource source, Int32Rect? initialRegion = null, CropShape initialShape = CropShape.Rectangle, CropTemplate? pasteTemplate = null, CropMaskPart[]? initialMaskParts = null)
     {
         InitializeComponent();
         Title = title;
         _source = source;
         SelectedShape = initialShape;
+        _drawShape = initialShape;
+        SelectedMaskParts = initialMaskParts?.ToArray() ?? Array.Empty<CropMaskPart>();
         _pasteTemplate = pasteTemplate;
         SetShapeCombo(initialShape);
 
@@ -61,6 +114,7 @@ public partial class PreviewCropWindow : Window
         }
         PasteTemplateButton.Visibility = CurrentPasteTemplate == null ? Visibility.Collapsed : Visibility.Visible;
         UpdateMoveModeUi();
+        UpdateMaskInfo();
         Loaded += (_, _) => Focus();
     }
 
@@ -98,10 +152,11 @@ public partial class PreviewCropWindow : Window
 
         var p = Clamp(e.GetPosition(PreviewHost));
         _dragging = true;
+        _beforeDrag = Snapshot();
 
         // 기존 초록 영역을 클릭하면 별도 버튼 없이 즉시 위치 이동 모드로 전환합니다.
         // 영역 밖을 클릭/드래그할 때만 새 영역 선택으로 동작합니다.
-        if (SelectedRegion is Int32Rect existing && Contains(existing, p))
+        if (!IsCombining && SelectedRegion is Int32Rect existing && Contains(existing, p))
         {
             _keyboardMoveEnabled = true;
             _movingExisting = true;
@@ -189,14 +244,13 @@ public partial class PreviewCropWindow : Window
         {
             _current = p;
             DrawRect();
-            SelectedRegion = BuildRegion();
-            if (SelectedRegion is Int32Rect region)
-                DrawRegion(region);
+            CommitDrawnShape();
         }
 
         _movingExisting = false;
         MoveModeButton.Visibility = SelectedRegion is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateMoveModeUi();
+        UpdateMaskInfo();
     }
 
     private void StopPointerModes(bool releaseCapture)
@@ -221,12 +275,12 @@ public partial class PreviewCropWindow : Window
         return p.X >= rect.X && p.X <= rect.X + rect.Width && p.Y >= rect.Y && p.Y <= rect.Y + rect.Height;
     }
 
-    private Int32Rect ClampRegion(Int32Rect rect)
+    private Int32Rect ClampRegion(Int32Rect rect, CropShape? shape = null)
     {
         var w = Math.Max(5, Math.Min(rect.Width, _source.PixelWidth));
         var h = Math.Max(5, Math.Min(rect.Height, _source.PixelHeight));
 
-        if (SelectedShape.RequiresSquareBounds())
+        if ((shape ?? SelectedShape).RequiresSquareBounds())
         {
             var side = Math.Max(5, Math.Min(w, h));
             w = side;
@@ -245,7 +299,7 @@ public partial class PreviewCropWindow : Window
 
     private Rect BuildSelectionBounds()
     {
-        if (!SelectedShape.RequiresSquareBounds())
+        if (!_drawShape.RequiresSquareBounds())
         {
             var left = Math.Min(_start.X, _current.X);
             var top = Math.Min(_start.Y, _current.Y);
@@ -271,14 +325,21 @@ public partial class PreviewCropWindow : Window
     private void DrawRect()
     {
         var bounds = BuildSelectionBounds();
-        SelectionShape.Data = BuildShapeGeometry(bounds);
+        var next = CropGeometry.Shape(_drawShape, bounds);
+        if (IsCombining && _beforeDrag.Region is Int32Rect previous && bounds.Width > 0 && bounds.Height > 0)
+        {
+            var prior = CropGeometry.Mask(_beforeDrag.Parts, _beforeDrag.Shape,
+                new Rect(previous.X, previous.Y, previous.Width, previous.Height));
+            SelectionShape.Data = Geometry.Combine(prior, next, SelectedOperation, null);
+        }
+        else SelectionShape.Data = next;
         MoveModeButton.Visibility = Visibility.Collapsed;
     }
 
     private void DrawRegion(Int32Rect rect)
     {
         var bounds = new Rect(rect.X, rect.Y, rect.Width, rect.Height);
-        SelectionShape.Data = BuildShapeGeometry(bounds);
+        SelectionShape.Data = CropGeometry.Mask(SelectedMaskParts, SelectedShape, bounds);
         PositionMoveButton(rect);
     }
 
@@ -333,7 +394,57 @@ public partial class PreviewCropWindow : Window
         var w = (int)Math.Round(bounds.Width);
         var h = (int)Math.Round(bounds.Height);
         if (w < 5 || h < 5) return null;
-        return ClampRegion(new Int32Rect(x, y, w, h));
+        return ClampRegion(new Int32Rect(x, y, w, h), _drawShape);
+    }
+
+    private void CommitDrawnShape()
+    {
+        var candidate = BuildRegion();
+        if (candidate is not Int32Rect next)
+        {
+            RestoreSelection(_beforeDrag);
+            return;
+        }
+        _maskHistory.Push(_beforeDrag);
+        if (!IsCombining || _beforeDrag.Region is not Int32Rect previous)
+        {
+            SelectedShape = _drawShape;
+            SelectedMaskParts = Array.Empty<CropMaskPart>();
+            SelectedRegion = next;
+        }
+        else
+        {
+            var prior = CropGeometry.Mask(_beforeDrag.Parts, _beforeDrag.Shape,
+                new Rect(previous.X, previous.Y, previous.Width, previous.Height));
+            var geometry = Geometry.Combine(prior, CropGeometry.Shape(_drawShape, new Rect(next.X, next.Y, next.Width, next.Height)), SelectedOperation, null);
+            var bounds = geometry.Bounds;
+            if (bounds.IsEmpty || geometry.GetArea() < 0.01)
+            {
+                _maskHistory.Pop();
+                RestoreSelection(_beforeDrag);
+                HintText.Text = "연산 결과가 비어 있어 이전 도형을 유지했습니다.";
+                return;
+            }
+            var left = Math.Clamp((int)Math.Floor(bounds.Left), 0, _source.PixelWidth - 1);
+            var top = Math.Clamp((int)Math.Floor(bounds.Top), 0, _source.PixelHeight - 1);
+            var right = Math.Clamp((int)Math.Ceiling(bounds.Right), left + 1, _source.PixelWidth);
+            var bottom = Math.Clamp((int)Math.Ceiling(bounds.Bottom), top + 1, _source.PixelHeight);
+            // Keep even a thin result in a legal bounding box without changing its mask.
+            if (right - left < 5) { right = Math.Min(_source.PixelWidth, left + 5); left = Math.Max(0, right - 5); }
+            if (bottom - top < 5) { bottom = Math.Min(_source.PixelHeight, top + 5); top = Math.Max(0, bottom - 5); }
+            var parts = _beforeDrag.Parts.Length > 0
+                ? _beforeDrag.Parts.Select(a => a with { X = a.X + previous.X - left, Y = a.Y + previous.Y - top }).ToList()
+                : new List<CropMaskPart> { new(previous.X - left, previous.Y - top, previous.Width, previous.Height, _beforeDrag.Shape, GeometryCombineMode.Union) };
+            parts.Add(new CropMaskPart(next.X - left, next.Y - top, next.Width, next.Height, _drawShape, SelectedOperation));
+            SelectedMaskParts = parts.ToArray();
+            SelectedShape = CropShape.Rectangle;
+            SelectedRegion = new Int32Rect(left, top, right - left, bottom - top);
+        }
+        if (SelectedRegion is Int32Rect region)
+        {
+            SelectionShape.Visibility = Visibility.Visible;
+            DrawRegion(region);
+        }
     }
 
     private void MoveSelectionBy(int dx, int dy)
@@ -420,7 +531,10 @@ public partial class PreviewCropWindow : Window
 
     private void ApplyTemplate(CropTemplate template)
     {
+        _maskHistory.Push(Snapshot());
         SelectedShape = template.Shape;
+        _drawShape = template.Shape;
+        SelectedMaskParts = template.MaskParts?.ToArray() ?? Array.Empty<CropMaskPart>();
         SetShapeCombo(template.Shape);
         SelectedRegion = ClampRegion(template.Region);
         StopPointerModes(releaseCapture: true);
@@ -429,6 +543,7 @@ public partial class PreviewCropWindow : Window
         DrawRegion(SelectedRegion.Value);
         HintText.Text = $"복사된 크롭 형태를 붙여넣었습니다. {template.Shape.ToKoreanName()} / X:{SelectedRegion.Value.X} Y:{SelectedRegion.Value.Y} W:{SelectedRegion.Value.Width} H:{SelectedRegion.Value.Height}";
         UpdateMoveModeUi();
+        UpdateMaskInfo();
         Focus();
         Keyboard.Focus(this);
     }
@@ -442,7 +557,8 @@ public partial class PreviewCropWindow : Window
             Y = region.Y,
             Width = region.Width,
             Height = region.Height,
-            Shape = SelectedShape
+            Shape = SelectedShape,
+            MaskParts = SelectedMaskParts.ToArray()
         };
         PasteTemplateButton.Visibility = Visibility.Visible;
         HintText.Text = $"현재 크롭 형태를 복사했습니다. {SelectedShape.ToKoreanName()} / X:{region.X} Y:{region.Y} W:{region.Width} H:{region.Height}";
@@ -495,7 +611,7 @@ public partial class PreviewCropWindow : Window
 
     private void Ok_Click(object sender, RoutedEventArgs e)
     {
-        SelectedRegion ??= BuildRegion();
+        if (_dragging) { _dragging = false; CommitDrawnShape(); }
         if (SelectedRegion is null)
         {
             MessageBox.Show("영역을 먼저 드래그해주세요.", "영역 없음", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -570,7 +686,8 @@ public partial class PreviewCropWindow : Window
     {
         if (ShapeCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag && Enum.TryParse<CropShape>(tag, out var shape))
         {
-            SelectedShape = shape;
+            _drawShape = shape;
+            if (!IsCombining && SelectedMaskParts.Length == 0) SelectedShape = shape;
             if (ShapeHintText != null)
             {
                 ShapeHintText.Text = shape.RequiresSquareBounds()
@@ -578,10 +695,11 @@ public partial class PreviewCropWindow : Window
                     : "직사각형은 자유 비율로 잡을 수 있습니다.";
             }
 
-            if (SelectedRegion is Int32Rect region)
+            if (!IsCombining && SelectedMaskParts.Length == 0 && SelectedRegion is Int32Rect region)
             {
                 SelectedRegion = ClampRegion(region);
                 DrawRegion(SelectedRegion.Value);
+                UpdateMaskInfo();
             }
             else if (_dragging)
             {
