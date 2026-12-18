@@ -2,10 +2,12 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Burst Monitor" Width="188" Height="74"
+        MinWidth="188" MaxWidth="188" MinHeight="74" MaxHeight="74"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True" ShowActivated="False"
         SizeToContent="Manual">
     <Border x:Name="RootBorder"
+            Width="188" Height="74" HorizontalAlignment="Left" VerticalAlignment="Top"
             CornerRadius="9"
             Background="#2e101820"
             BorderBrush="#66d9ff"

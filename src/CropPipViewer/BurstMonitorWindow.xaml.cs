@@ -19,6 +19,48 @@ public partial class BurstMonitorWindow : Window
     public BurstMonitorWindow()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (IsVisible) QueueSizeCheck(); };
+    }
+
+    private bool _sizeCheckPending;
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        // Native window placement can resize the HWND without changing WPF's constrained layout.
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+            source.AddHook(ObserveMonitorSize);
+    }
+
+    private IntPtr ObserveMonitorSize(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_SIZE = 0x0005, WM_DPICHANGED = 0x02E0;
+        if (msg == WM_SIZE || msg == WM_DPICHANGED) QueueSizeCheck();
+        return IntPtr.Zero;
+    }
+
+    private void QueueSizeCheck()
+    {
+        if (_sizeCheckPending || _forceClosing || Dispatcher.HasShutdownStarted) return;
+        _sizeCheckPending = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            try
+            {
+                if (_forceClosing || !IsVisible || WindowState == WindowState.Minimized) return;
+                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var bounds)) return;
+                var dpi = VisualTreeHelper.GetDpi(this);
+                int width = (int)Math.Round(RootBorder.Width * dpi.DpiScaleX);
+                int height = (int)Math.Round(RootBorder.Height * dpi.DpiScaleY);
+                if (Math.Abs(bounds.Width - width) <= 1 && Math.Abs(bounds.Height - height) <= 1) return;
+                const uint SWP_NOZORDER = 0x0004;
+                NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height,
+                    NativeMethods.SWP_NOMOVE | SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            }
+            finally { _sizeCheckPending = false; }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     public void ForceClose()
